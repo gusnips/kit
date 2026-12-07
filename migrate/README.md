@@ -104,7 +104,7 @@ Flags on the command line still work: `bun apps/api/scripts/run-migrations.ts --
 Other settings: `searchPath`, `rlsOnTrackingTable` (turns on row level security for the tracking
 table), `lockKey`, `lockWaitSeconds`, and `inspect`, a read-only check that runs after `--status`
 and after a run that applied something. `unreadableTablesCheck("public")` is one: it warns about
-Supabase tables that `service_role` has no grant to read.
+Supabase tables where `service_role` has neither a table-level nor a column-level `SELECT` grant.
 
 To use the runner without the command line, call `runMigrations(options)`. It never exits the
 process; it returns `{ exitCode, applied, held, pending, appliedWithoutFile }`.

@@ -602,6 +602,60 @@ describe("unreadableTablesCheck", () => {
       "GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;",
     );
   });
+
+  it("passes tables with column-level SELECT grants, and warns on write-only or other-role column grants", async () => {
+    const dir = await folder({
+      "1_a.sql": `
+        CREATE TABLE public.col_readable (id int, secret text);
+        REVOKE ALL ON public.col_readable FROM PUBLIC, anon, authenticated, service_role;
+        GRANT SELECT (id) ON public.col_readable TO service_role;
+
+        CREATE TABLE public.col_write_only (id int, secret text);
+        REVOKE ALL ON public.col_write_only FROM PUBLIC, anon, authenticated, service_role;
+        GRANT INSERT (id), UPDATE (id) ON public.col_write_only TO service_role;
+
+        CREATE TABLE public.col_other_role (id int, secret text);
+        REVOKE ALL ON public.col_other_role FROM PUBLIC, anon, authenticated, service_role;
+        GRANT SELECT (id) ON public.col_other_role TO authenticated;
+
+        CREATE TABLE public.col_dropped (id int, keep int);
+        REVOKE ALL ON public.col_dropped FROM PUBLIC, anon, authenticated, service_role;
+        GRANT SELECT (id) ON public.col_dropped TO service_role;
+        ALTER TABLE public.col_dropped DROP COLUMN id;
+      `,
+    });
+    const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
+    expect(run.exitCode).toBe(0);
+    expect(run.log.text()).toContain(
+      '⚠ 3 table(s) in "public" that service_role cannot read: col_dropped, col_other_role, col_write_only.',
+    );
+    expect(run.log.text()).not.toContain("col_readable");
+
+    const status = await migrate(dir, { status: true, inspect: unreadableTablesCheck("public") });
+    expect(status.exitCode).toBe(0);
+    expect(status.log.text()).toContain(
+      '⚠ 3 table(s) in "public" that service_role cannot read: col_dropped, col_other_role, col_write_only.',
+    );
+    expect(status.log.text()).not.toContain("col_readable");
+  });
+
+  it("still runs after a baseline clears search_path", async () => {
+    const dir = await folder({
+      "1_baseline.sql": `
+        SELECT pg_catalog.set_config('search_path', '', false);
+        CREATE TABLE public.forgotten (id int);
+        CREATE TABLE public.col_readable (id int, secret text);
+        REVOKE ALL ON public.col_readable FROM PUBLIC, anon, authenticated, service_role;
+        GRANT SELECT (id) ON public.col_readable TO service_role;
+      `,
+    });
+    const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
+    expect(run.exitCode).toBe(0);
+    expect(run.log.text()).toContain(
+      '⚠ 1 table(s) in "public" that service_role cannot read: forgotten.',
+    );
+    expect(run.log.text()).not.toContain("col_readable");
+  });
 });
 
 // Keeps the helper honest: a URL built for another database really points there.

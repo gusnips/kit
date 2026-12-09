@@ -587,20 +587,73 @@ describe("after a run", () => {
 });
 
 describe("unreadableTablesCheck", () => {
-  it("warns about tables service_role cannot read, and passes the ones it can", async () => {
-    // service_role exists already: the global setup creates the Supabase roles once.
+  it("warns about tables service_role cannot read, and names only them in the fix", async () => {
+    // service_role exists already: the global setup creates the Supabase roles once. A fresh
+    // database has an empty pg_default_acl, the shape of the staging database that had 25 tables
+    // nobody could read.
     const dir = await folder({
-      "1_a.sql":
-        "CREATE TABLE public.forgotten (x int);\nCREATE TABLE public.granted (x int);\nGRANT SELECT ON public.granted TO service_role;",
+      "1_a.sql": `
+        CREATE TABLE public.forgotten (x int);
+        CREATE TABLE public.granted (x int);
+        GRANT SELECT ON public.granted TO service_role;
+        CREATE TABLE public.sealed (x int);
+        REVOKE ALL ON public.sealed FROM anon, authenticated, service_role;
+      `,
     });
     const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
     expect(run.exitCode).toBe(0);
-    expect(run.log.text()).toContain(
-      '⚠ 1 table(s) in "public" that service_role cannot read: forgotten.',
+    const text = run.log.text();
+    expect(text).toContain('⚠ 1 table(s) in "public" that service_role cannot read: forgotten.');
+    expect(text).toContain(
+      "GRANT ALL ON TABLE public.forgotten TO anon, authenticated, service_role;",
     );
-    expect(run.log.text()).toContain(
-      "GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;",
+    expect(text).toMatch(
+      /ALTER DEFAULT PRIVILEGES FOR ROLE \S+ IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;/,
     );
+    expect(text).not.toContain("ALL TABLES");
+    expect(text).not.toContain("sealed");
+  });
+
+  it("skips a table closed with REVOKE where new tables get the API roles by default", async () => {
+    const dir = await folder({
+      "1_a.sql": `
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+        CREATE TABLE public.open (x int);
+        CREATE TABLE public.sealed (x int);
+        REVOKE ALL ON public.sealed FROM anon, authenticated, service_role;
+        CREATE TABLE public.half (x int);
+        REVOKE ALL ON public.half FROM service_role;
+      `,
+    });
+    const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
+    expect(run.exitCode).toBe(0);
+    const text = run.log.text();
+    // half still grants anon and authenticated, so service_role missing is a slip, not a decision.
+    expect(text).toContain('⚠ 1 table(s) in "public" that service_role cannot read: half.');
+    expect(text).toContain("GRANT SELECT ON TABLE public.half TO service_role;");
+    // Nothing tells the reader to open half to anon, and the defaults already cover new tables.
+    expect(text).not.toContain("GRANT ALL ON TABLE");
+    expect(text).not.toContain("ALTER DEFAULT PRIVILEGES");
+    expect(text).not.toContain("sealed");
+  });
+
+  it("still flags a table a default without the API roles wrote, which looks like a REVOKE", async () => {
+    // A restore that ran before the API roles existed keeps only the default privileges that
+    // name other roles, so every new table gets a written ACL that names none of the API roles.
+    const dir = await folder({
+      "1_a.sql": `
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pg_monitor;
+        CREATE TABLE public.restored (x int);
+      `,
+    });
+    const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
+    expect(run.exitCode).toBe(0);
+    const text = run.log.text();
+    expect(text).toContain('⚠ 1 table(s) in "public" that service_role cannot read: restored.');
+    expect(text).toContain(
+      "GRANT ALL ON TABLE public.restored TO anon, authenticated, service_role;",
+    );
+    expect(text).toMatch(/ALTER DEFAULT PRIVILEGES FOR ROLE \S+ IN SCHEMA public/);
   });
 
   it("passes tables with column-level SELECT grants, and warns on write-only or other-role column grants", async () => {
@@ -618,9 +671,12 @@ describe("unreadableTablesCheck", () => {
         REVOKE ALL ON public.col_other_role FROM PUBLIC, anon, authenticated, service_role;
         GRANT SELECT (id) ON public.col_other_role TO authenticated;
 
+        -- Dropping a column clears its grants, which would leave this table looking closed on
+        -- purpose. The INSERT on keep holds it among the flagged ones, so the SELECT on the
+        -- dropped column is what is being tested.
         CREATE TABLE public.col_dropped (id int, keep int);
         REVOKE ALL ON public.col_dropped FROM PUBLIC, anon, authenticated, service_role;
-        GRANT SELECT (id) ON public.col_dropped TO service_role;
+        GRANT SELECT (id), INSERT (keep) ON public.col_dropped TO service_role;
         ALTER TABLE public.col_dropped DROP COLUMN id;
       `,
     });
@@ -628,6 +684,9 @@ describe("unreadableTablesCheck", () => {
     expect(run.exitCode).toBe(0);
     expect(run.log.text()).toContain(
       '⚠ 3 table(s) in "public" that service_role cannot read: col_dropped, col_other_role, col_write_only.',
+    );
+    expect(run.log.text()).toContain(
+      "GRANT SELECT ON TABLE public.col_dropped, public.col_other_role, public.col_write_only TO service_role;",
     );
     expect(run.log.text()).not.toContain("col_readable");
 

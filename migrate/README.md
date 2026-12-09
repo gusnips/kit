@@ -106,9 +106,12 @@ table), `lockKey`, `lockWaitSeconds`, and `inspect`, a read-only check that runs
 and after a run that applied something. `unreadableTablesCheck("public")` is one: it warns about
 Supabase tables where `service_role` has neither a table-level nor a column-level `SELECT` grant,
 and prints a GRANT that names only those tables. It skips a table you closed on purpose with
-`REVOKE ALL ON TABLE <table> FROM anon, authenticated, service_role`. One case it cannot tell
-apart: when the owner's default privileges exist but name none of those three roles, every new
-table looks closed, so the check keeps flagging them until the defaults include the API roles.
+`REVOKE ALL ON TABLE <table> FROM anon, authenticated, service_role`, but only when the table
+owner's default privileges grant those roles, as a new Supabase project's do. Without them, a
+closed table and a forgotten one look the same in the catalog, so both are flagged. A `pg_dump`
+baseline loses the mark too: pg_dump writes no privileges for a table only its owner can use, so
+after a replay from empty the table is flagged again. Repeat its REVOKE in a migration after the
+baseline.
 
 To use the runner without the command line, call `runMigrations(options)`. It never exits the
 process; it returns `{ exitCode, applied, held, pending, appliedWithoutFile }`.

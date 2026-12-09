@@ -587,15 +587,20 @@ describe("after a run", () => {
 });
 
 describe("unreadableTablesCheck", () => {
-  it("warns about tables service_role cannot read, and names only them in the fix", async () => {
+  it("with no default privileges, warns about every table service_role cannot read, closed or not", async () => {
     // service_role exists already: the global setup creates the Supabase roles once. A fresh
     // database has an empty pg_default_acl, the shape of the staging database that had 25 tables
-    // nobody could read.
+    // nobody could read. There a REVOKE that leaves out service_role, or a GRANT to another role,
+    // writes the same ACL as a REVOKE from all three, so none of them can count as closed.
     const dir = await folder({
       "1_a.sql": `
         CREATE TABLE public.forgotten (x int);
         CREATE TABLE public.granted (x int);
         GRANT SELECT ON public.granted TO service_role;
+        CREATE TABLE public.relies_on_defaults (x int);
+        REVOKE ALL ON public.relies_on_defaults FROM PUBLIC, anon, authenticated;
+        CREATE TABLE public.reporting_only (x int);
+        GRANT SELECT ON public.reporting_only TO pg_monitor;
         CREATE TABLE public.sealed (x int);
         REVOKE ALL ON public.sealed FROM anon, authenticated, service_role;
       `,
@@ -603,15 +608,16 @@ describe("unreadableTablesCheck", () => {
     const run = await migrate(dir, { inspect: unreadableTablesCheck("public") });
     expect(run.exitCode).toBe(0);
     const text = run.log.text();
-    expect(text).toContain('⚠ 1 table(s) in "public" that service_role cannot read: forgotten.');
     expect(text).toContain(
-      "GRANT ALL ON TABLE public.forgotten TO anon, authenticated, service_role;",
+      '⚠ 4 table(s) in "public" that service_role cannot read: forgotten, relies_on_defaults, reporting_only, sealed.',
+    );
+    expect(text).toContain(
+      "GRANT ALL ON TABLE public.forgotten, public.relies_on_defaults, public.reporting_only, public.sealed TO anon, authenticated, service_role;",
     );
     expect(text).toMatch(
       /ALTER DEFAULT PRIVILEGES FOR ROLE \S+ IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;/,
     );
     expect(text).not.toContain("ALL TABLES");
-    expect(text).not.toContain("sealed");
   });
 
   it("skips a table closed with REVOKE where new tables get the API roles by default", async () => {
@@ -671,12 +677,9 @@ describe("unreadableTablesCheck", () => {
         REVOKE ALL ON public.col_other_role FROM PUBLIC, anon, authenticated, service_role;
         GRANT SELECT (id) ON public.col_other_role TO authenticated;
 
-        -- Dropping a column clears its grants, which would leave this table looking closed on
-        -- purpose. The INSERT on keep holds it among the flagged ones, so the SELECT on the
-        -- dropped column is what is being tested.
         CREATE TABLE public.col_dropped (id int, keep int);
         REVOKE ALL ON public.col_dropped FROM PUBLIC, anon, authenticated, service_role;
-        GRANT SELECT (id), INSERT (keep) ON public.col_dropped TO service_role;
+        GRANT SELECT (id) ON public.col_dropped TO service_role;
         ALTER TABLE public.col_dropped DROP COLUMN id;
       `,
     });
@@ -685,8 +688,12 @@ describe("unreadableTablesCheck", () => {
     expect(run.log.text()).toContain(
       '⚠ 3 table(s) in "public" that service_role cannot read: col_dropped, col_other_role, col_write_only.',
     );
+    // The dropped column took its grant with it, so no API role is left on col_dropped.
     expect(run.log.text()).toContain(
-      "GRANT SELECT ON TABLE public.col_dropped, public.col_other_role, public.col_write_only TO service_role;",
+      "GRANT ALL ON TABLE public.col_dropped TO anon, authenticated, service_role;",
+    );
+    expect(run.log.text()).toContain(
+      "GRANT SELECT ON TABLE public.col_other_role, public.col_write_only TO service_role;",
     );
     expect(run.log.text()).not.toContain("col_readable");
 

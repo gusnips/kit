@@ -35,16 +35,20 @@ interface UnreadableTable {
  * Uses `has_any_column_privilege`, so tables that revoke table-level access on purpose and grant
  * column-level `SELECT` (for example, to keep sensitive columns behind an RPC) pass too.
  *
- * A table closed on purpose is skipped. Postgres leaves `relacl` NULL until something writes it:
- * a default privilege when the table is created, or a GRANT or REVOKE later (even a REVOKE that
- * removes nothing). So a NULL ACL is the 25-table bug, and a written ACL that names no API role,
- * on the table or a live column, is a REVOKE somebody ran, unless the owner's default privileges
- * could have written it. They can when they exist and name no API role, which is what a dump
- * restored before the API roles existed leaves behind (pg_dump writes one ALTER DEFAULT PRIVILEGES
- * per grantee). Such a table and a deliberate REVOKE look the same in the catalog, so it stays
- * flagged. A REVOKE of anon and authenticated alone, on a database with no default privileges,
- * also looks like a closed table and is skipped: nothing in the catalog records a REVOKE that
- * removed nothing.
+ * A table closed on purpose is skipped where the catalog can show it. Postgres leaves `relacl`
+ * NULL until a default privilege, a GRANT or a REVOKE writes it. When the owner's default
+ * privileges grant an API role, every table it creates starts with that role in its ACL, so a
+ * written ACL that names none of them, on the table or a live column, means somebody took them
+ * away. Without such defaults the same ACL proves nothing: a REVOKE from anon and authenticated
+ * alone, or a GRANT to some other role, writes it too and leaves service_role locked out, which is
+ * the failure this check is for. So on that database every such table stays flagged, closed or
+ * not.
+ *
+ * Two cases the catalog cannot tell apart. A table created before the owner's defaults named the
+ * API roles, then given a GRANT or REVOKE that names none of them, is skipped as if closed. And
+ * pg_dump writes no privileges for a table only its owner can use, so a closed table restored from
+ * a dump comes back looking untouched and is flagged again until a later migration repeats its
+ * REVOKE.
  */
 export function unreadableTablesCheck(
   schema = "public",
@@ -82,8 +86,7 @@ export function unreadableTablesCheck(
                  ) AS grants_api
         ) acl
         CROSS JOIN LATERAL (
-          SELECT pg_catalog.count(*) > 0 AS exist,
-                 COALESCE(
+          SELECT COALESCE(
                    pg_catalog.bool_or(EXISTS (
                      SELECT 1 FROM pg_catalog.aclexplode(d.defaclacl) g
                       WHERE g.grantee IN (SELECT oid FROM api)
@@ -105,11 +108,7 @@ export function unreadableTablesCheck(
             ),
             false
           )
-          AND NOT (
-            c.relacl IS NOT NULL
-            AND NOT acl.grants_api
-            AND (NOT defaults.exist OR defaults.grant_api)
-          )
+          AND NOT (c.relacl IS NOT NULL AND NOT acl.grants_api AND defaults.grant_api)
         ORDER BY c.relname`,
       [schema, API_ROLES],
     );
@@ -160,7 +159,9 @@ export function unreadableTablesCheck(
     }
 
     log.error(
-      `${LOG_PREFIX}   To keep a table closed on purpose, revoke it from all three roles and this check skips it:`,
+      `${LOG_PREFIX}   To keep a table closed on purpose, revoke it from all three roles. This check ` +
+        `skips it only if the owner's default privileges grant those roles; without them it cannot ` +
+        `tell a closed table from a forgotten one:`,
     );
     log.error(`${LOG_PREFIX}     REVOKE ALL ON TABLE <table> FROM ${roles};`);
   };

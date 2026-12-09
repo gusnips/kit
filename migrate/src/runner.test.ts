@@ -599,8 +599,9 @@ describe("unreadableTablesCheck", () => {
       '⚠ 1 table(s) in "public" that service_role cannot read: forgotten.',
     );
     expect(run.log.text()).toContain(
-      "GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;",
+      "GRANT ALL ON public.forgotten TO anon, authenticated, service_role;",
     );
+    expect(run.log.text()).toContain('unreadableTablesCheck("public", { except: ["<table>"] })');
   });
 
   it("passes tables with column-level SELECT grants, and warns on write-only or other-role column grants", async () => {
@@ -628,6 +629,10 @@ describe("unreadableTablesCheck", () => {
     expect(run.exitCode).toBe(0);
     expect(run.log.text()).toContain(
       '⚠ 3 table(s) in "public" that service_role cannot read: col_dropped, col_other_role, col_write_only.',
+    );
+    // The advice must not undo col_readable's column-level design with a table-wide GRANT.
+    expect(run.log.text()).toContain(
+      "GRANT ALL ON public.col_dropped, public.col_other_role, public.col_write_only TO anon, authenticated, service_role;",
     );
     expect(run.log.text()).not.toContain("col_readable");
 
@@ -675,7 +680,9 @@ describe("unreadableTablesCheck", () => {
     expect(run.log.text()).toContain(
       '⚠ 2 table(s) in "public" that service_role cannot read: Also Forgotten, forgotten.',
     );
-    expect(run.log.text()).toContain('unreadableTablesCheck("public", { except: ["<table>"] })');
+    expect(run.log.text()).toContain(
+      'Add it to the except list you pass to unreadableTablesCheck("public")',
+    );
     // ALL TABLES would open closed_on_purpose too, so the grant names the reported tables.
     expect(run.log.text()).toContain(
       'GRANT ALL ON public."Also Forgotten", public.forgotten TO anon, authenticated, service_role;',

@@ -105,9 +105,9 @@ Other settings: `searchPath`, `rlsOnTrackingTable` (turns on row level security 
 table), `lockKey`, `lockWaitSeconds`, and `inspect`, a read-only check that runs after `--status`
 and after a run that applied something. `unreadableTablesCheck("public")` is one: it warns about
 Supabase tables where `service_role` has neither a table-level nor a column-level `SELECT` grant.
-A table you close to `service_role` on purpose (say, one only `SECURITY DEFINER` functions read)
-goes in `except`, and the check stops warning about it:
-`unreadableTablesCheck("public", { except: ["audit_log"] })`.
+A table that keeps `service_role` out on purpose (say, one only `SECURITY DEFINER` functions read)
+goes in `except`, by its bare name, with no schema and no quotes, and the check stops warning
+about it: `unreadableTablesCheck("public", { except: ["audit_log"] })`.
 
 To use the runner without the command line, call `runMigrations(options)`. It never exits the
 process; it returns `{ exitCode, applied, held, pending, appliedWithoutFile }`.

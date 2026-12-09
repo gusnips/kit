@@ -20,7 +20,9 @@ import type { Log } from "./runner.ts";
  * column-level `SELECT` (for example, to keep sensitive columns behind an RPC) pass too.
  *
  * A table that keeps `service_role` out entirely, on purpose, goes in `except`, and the check says
- * nothing about it. Every other unreadable table in the schema is still reported:
+ * nothing about it. Give its bare name as Postgres stores it, with no schema and no quotes
+ * (`Audit Log`, not `public."Audit Log"`). Every other unreadable table in the schema is still
+ * reported:
  *
  * ```ts
  * // Only SECURITY DEFINER functions read audit_log, so it grants nothing to service_role.
@@ -65,24 +67,25 @@ export function unreadableTablesCheck(
     const shown = rows.slice(0, 10).map((row) => row.tablename);
     const rest = rows.length - shown.length;
     const owner = rows[0]?.tableowner ?? "the creating role";
-    // ALL TABLES would also open the tables in `except`, so once there are any, the grant names
-    // the reported tables one by one.
-    const grantOn =
+    // Name the reported tables, never ALL TABLES: that would also open the tables in `except` and
+    // the ones that pass with column-level grants only, to anon too.
+    const grantOn = rows.map((row) => `${schema}.${row.quoted}`).join(", ");
+    const exceptHint =
       except.length > 0
-        ? rows.map((row) => `${schema}.${row.quoted}`).join(", ")
-        : `ALL TABLES IN SCHEMA ${schema}`;
+        ? `Add it to the except list you pass to unreadableTablesCheck("${schema}") and this check will skip it.`
+        : `Add it to except and this check will skip it: unreadableTablesCheck("${schema}", { except: ["<table>"] }).`;
     log.error(
       `${LOG_PREFIX} ⚠ ${String(rows.length)} table(s) in "${schema}" that service_role cannot read: ` +
         `${shown.join(", ")}${rest > 0 ? `, and ${String(rest)} more` : ""}.`,
     );
     log.error(
-      `${LOG_PREFIX}   If one of them keeps service_role out on purpose, do not grant it. Add it to ` +
-        `except and this check will skip it: unreadableTablesCheck("${schema}", { except: ["<table>"] }).`,
+      `${LOG_PREFIX}   Every read of them fails with "permission denied for table", whatever their ` +
+        `policies say.`,
     );
     log.error(
-      `${LOG_PREFIX}   Every read of them fails with "permission denied for table", whatever their ` +
-        `policies say. To fix it on this database:`,
+      `${LOG_PREFIX}   If one of them keeps service_role out on purpose, do not grant it. ${exceptHint}`,
     );
+    log.error(`${LOG_PREFIX}   Otherwise, to fix it on this database:`);
     log.error(`${LOG_PREFIX}     GRANT ALL ON ${grantOn} TO anon, authenticated, service_role;`);
     log.error(
       `${LOG_PREFIX}     ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} IN SCHEMA ${schema} GRANT ALL ON TABLES TO anon, authenticated, service_role;`,

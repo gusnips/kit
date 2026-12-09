@@ -18,22 +18,37 @@ import type { Log } from "./runner.ts";
  *
  * Uses `has_any_column_privilege`, so tables that revoke table-level access on purpose and grant
  * column-level `SELECT` (for example, to keep sensitive columns behind an RPC) pass too.
+ *
+ * A table that keeps `service_role` out entirely, on purpose, goes in `except`, and the check says
+ * nothing about it. Every other unreadable table in the schema is still reported:
+ *
+ * ```ts
+ * // Only SECURITY DEFINER functions read audit_log, so it grants nothing to service_role.
+ * migrateCli({ dir, inspect: unreadableTablesCheck("public", { except: ["audit_log"] }) });
+ * ```
  */
 export function unreadableTablesCheck(
   schema = "public",
+  options: { except?: readonly string[] } = {},
 ): (client: Client, log: Log) => Promise<void> {
+  const except = options.except ?? [];
   return async (client, log) => {
     // Query pg_catalog directly instead of information_schema.role_table_grants: the view misses
     // column-level SELECT grants and hides grants when the session role is neither grantor nor
     // grantee. has_any_column_privilege succeeds on either a table-level SELECT grant or a
     // column-level SELECT grant on at least one non-dropped column. to_regrole returns NULL when
-    // service_role does not exist, so a plain database warns rather than throwing.
-    const { rows } = await client.query<{ tablename: string; tableowner: string }>(
-      `SELECT c.relname AS tablename, pg_catalog.pg_get_userbyid(c.relowner) AS tableowner
+    // service_role does not exist, so a plain database warns rather than throwing. `except` is
+    // filtered here rather than after the query, so the count, the first ten names and the owner
+    // all describe the tables that are left.
+    const { rows } = await client.query<{ tablename: string; quoted: string; tableowner: string }>(
+      `SELECT c.relname AS tablename,
+              pg_catalog.quote_ident(c.relname) AS quoted,
+              pg_catalog.pg_get_userbyid(c.relowner) AS tableowner
          FROM pg_catalog.pg_class c
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = $1
           AND c.relkind IN ('r', 'p')
+          AND NOT (c.relname = ANY($2::text[]))
           AND NOT COALESCE(
             pg_catalog.has_any_column_privilege(
               pg_catalog.to_regrole('service_role'),
@@ -43,24 +58,32 @@ export function unreadableTablesCheck(
             false
           )
         ORDER BY c.relname`,
-      [schema],
+      [schema, except],
     );
     if (rows.length === 0) return;
 
     const shown = rows.slice(0, 10).map((row) => row.tablename);
     const rest = rows.length - shown.length;
     const owner = rows[0]?.tableowner ?? "the creating role";
+    // ALL TABLES would also open the tables in `except`, so once there are any, the grant names
+    // the reported tables one by one.
+    const grantOn =
+      except.length > 0
+        ? rows.map((row) => `${schema}.${row.quoted}`).join(", ")
+        : `ALL TABLES IN SCHEMA ${schema}`;
     log.error(
       `${LOG_PREFIX} ⚠ ${String(rows.length)} table(s) in "${schema}" that service_role cannot read: ` +
         `${shown.join(", ")}${rest > 0 ? `, and ${String(rest)} more` : ""}.`,
     );
     log.error(
+      `${LOG_PREFIX}   If one of them keeps service_role out on purpose, do not grant it. Add it to ` +
+        `except and this check will skip it: unreadableTablesCheck("${schema}", { except: ["<table>"] }).`,
+    );
+    log.error(
       `${LOG_PREFIX}   Every read of them fails with "permission denied for table", whatever their ` +
         `policies say. To fix it on this database:`,
     );
-    log.error(
-      `${LOG_PREFIX}     GRANT ALL ON ALL TABLES IN SCHEMA ${schema} TO anon, authenticated, service_role;`,
-    );
+    log.error(`${LOG_PREFIX}     GRANT ALL ON ${grantOn} TO anon, authenticated, service_role;`);
     log.error(
       `${LOG_PREFIX}     ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} IN SCHEMA ${schema} GRANT ALL ON TABLES TO anon, authenticated, service_role;`,
     );

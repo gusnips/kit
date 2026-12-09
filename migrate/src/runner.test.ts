@@ -656,6 +656,46 @@ describe("unreadableTablesCheck", () => {
     );
     expect(run.log.text()).not.toContain("col_readable");
   });
+
+  it("skips tables listed in except, and still reports and counts the others", async () => {
+    // closed_on_purpose is shaped like a table only SECURITY DEFINER functions read.
+    const dir = await folder({
+      "1_a.sql": `
+        CREATE TABLE public.closed_on_purpose (id int);
+        ALTER TABLE public.closed_on_purpose ENABLE ROW LEVEL SECURITY;
+        REVOKE ALL ON public.closed_on_purpose FROM PUBLIC, anon, authenticated, service_role;
+        CREATE TABLE public.forgotten (id int);
+        CREATE TABLE public."Also Forgotten" (id int);
+      `,
+    });
+    const run = await migrate(dir, {
+      inspect: unreadableTablesCheck("public", { except: ["closed_on_purpose"] }),
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.log.text()).toContain(
+      '⚠ 2 table(s) in "public" that service_role cannot read: Also Forgotten, forgotten.',
+    );
+    expect(run.log.text()).toContain('unreadableTablesCheck("public", { except: ["<table>"] })');
+    // ALL TABLES would open closed_on_purpose too, so the grant names the reported tables.
+    expect(run.log.text()).toContain(
+      'GRANT ALL ON public."Also Forgotten", public.forgotten TO anon, authenticated, service_role;',
+    );
+    expect(run.log.text()).not.toContain("closed_on_purpose");
+  });
+
+  it("says nothing when every unreadable table is listed in except", async () => {
+    const dir = await folder({
+      "1_a.sql": `
+        CREATE TABLE public.closed_on_purpose (id int);
+        REVOKE ALL ON public.closed_on_purpose FROM PUBLIC, anon, authenticated, service_role;
+      `,
+    });
+    const run = await migrate(dir, {
+      inspect: unreadableTablesCheck("public", { except: ["closed_on_purpose"] }),
+    });
+    expect(run.exitCode).toBe(0);
+    expect(run.log.text()).not.toContain("service_role cannot read");
+  });
 });
 
 // Keeps the helper honest: a URL built for another database really points there.

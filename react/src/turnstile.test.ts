@@ -48,7 +48,13 @@ function interceptScripts() {
 
 async function mount(options: Partial<TurnstileOptions> = {}, strict = false) {
   const { useTurnstile: useCheck } = await import("./turnstile.ts");
-  let config: TurnstileOptions = { siteKey: "public-key", action: "contact", ...options };
+  // Most tests want the widget up at once. The lazy default is covered on its own below.
+  let config: TurnstileOptions = {
+    siteKey: "public-key",
+    action: "contact",
+    eager: true,
+    ...options,
+  };
   let current: ReturnType<typeof useTurnstile> | undefined;
   const element = document.createElement("div");
   document.body.append(element);
@@ -101,10 +107,10 @@ describe("useTurnstile", () => {
     expect(scripts).toHaveLength(0);
   });
 
-  it("can wait for a press before loading the check", async () => {
+  it("waits for a press before loading the check by default", async () => {
     vi.useFakeTimers();
     const scripts = interceptScripts();
-    const form = await mount({ eager: false });
+    const form = await mount({ eager: undefined });
     expect(form.check.state).toBe("idle");
     expect(scripts).toHaveLength(0);
     const cancelled = expect(form.take()).rejects.toMatchObject({ reason: "cancelled" });
@@ -192,11 +198,54 @@ describe("useTurnstile", () => {
     const form = await mount({ eager: false });
     await expect(form.take()).resolves.toBe("ready");
     await flush();
-    expect(widgets.length).toBe(2);
+    expect(widgets.length).toBe(1);
     expect(api.remove).toHaveBeenCalledWith("1");
   });
 
-  it("discards expired tokens, including an expiry callback delayed by a sleeping tab", async () => {
+  it("shows one press at most one challenge, and runs nothing after the token is taken", async () => {
+    vi.useFakeTimers();
+    const { widgets, api } = provider();
+    const form = await mount({ eager: undefined });
+    expect(widgets).toHaveLength(0);
+    const first = form.take();
+    await flush();
+    act(() => widgets[0]!["before-interactive-callback"]());
+    expect(form.check.state).toBe("interactive");
+    act(() => widgets[0]!["after-interactive-callback"]());
+    act(() => widgets[0]!.callback("solved"));
+    await expect(first).resolves.toBe("solved");
+    expect(form.check.state).toBe("idle");
+    expect(api.remove).toHaveBeenCalledWith("1");
+    // Ten idle minutes: no check in the background, so no box can come back on its own.
+    await act(async () => vi.advanceTimersByTimeAsync(600_000));
+    expect(widgets).toHaveLength(1);
+    expect(form.check.state).toBe("idle");
+    const second = form.take();
+    await flush();
+    expect(widgets).toHaveLength(2);
+    act(() => widgets[1]!.callback("next press"));
+    await expect(second).resolves.toBe("next press");
+    expect(widgets).toHaveLength(2);
+  });
+
+  it("drops a token that expires unused and starts nothing until the next press", async () => {
+    vi.useFakeTimers();
+    const { widgets, api } = provider();
+    const form = await mount();
+    act(() => widgets[0]!.callback("expires"));
+    expect(form.check.state).toBe("ready");
+    act(() => widgets[0]!["expired-callback"]());
+    expect(form.check.state).toBe("idle");
+    expect(api.remove).toHaveBeenCalledWith("1");
+    await flush();
+    expect(widgets).toHaveLength(1);
+    const next = form.take();
+    await flush();
+    act(() => widgets[1]!.callback("fresh"));
+    await expect(next).resolves.toBe("fresh");
+  });
+
+  it("never hands out a token a sleeping tab kept past its expiry", async () => {
     vi.useFakeTimers();
     const { widgets } = provider();
     const form = await mount();
@@ -206,10 +255,6 @@ describe("useTurnstile", () => {
     await flush();
     act(() => widgets[1]!.callback("fresh"));
     await expect(next).resolves.toBe("fresh");
-    await flush();
-    act(() => widgets[2]!.callback("expires"));
-    act(() => widgets[2]!["expired-callback"]());
-    expect(form.check.state).toBe("loading");
   });
 
   it("shows an interactive check, fails, and retries without retaining the token", async () => {

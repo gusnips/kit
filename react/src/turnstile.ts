@@ -18,7 +18,11 @@ export interface TurnstileOptions {
   action: string;
   language?: string;
   theme?: "auto" | "light" | "dark";
-  /** Start on mount by default. False waits for take() or retry(), without loading a script. */
+  /**
+   * Off by default: nothing loads until take() or retry(), so the person is never shown a check no
+   * press asked for. True starts one check on mount, so the first press need not wait. A token is
+   * never renewed in the background: once it is taken or expires, the next take() starts a check.
+   */
   eager?: boolean;
 }
 
@@ -110,7 +114,7 @@ function createWidget({
   action,
   language = "auto",
   theme = "auto",
-  eager = true,
+  eager = false,
 }: TurnstileOptions) {
   let element: HTMLDivElement | null = null;
   const machine = createTurnstileMachine({
@@ -189,7 +193,9 @@ function createWidget({
  * One browser check for one form. Render `<div ref={check.container} />` near its submit button.
  * `await check.take()` returns a token once, or undefined when the site key is unset. Only one
  * acquisition may wait at a time; a concurrent take rejects as busy, never sharing its token.
- * Changing options or unmounting cancels waiting calls and discards old tokens.
+ * Changing options or unmounting cancels waiting calls and discards old tokens. Nothing contacts
+ * Cloudflare until the first take() or retry(), unless you pass `eager: true`, and each take()
+ * runs at most one check: no check starts in the background after a token is handed out.
  *
  * Show loading/interactive states and explain failed/unavailable states with a retry button.
  * For unsupported browsers, ask the person to update or change browsers instead of retrying.

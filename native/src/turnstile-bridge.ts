@@ -38,9 +38,10 @@ export interface NativeTurnstileOptions {
   language?: string;
   theme?: "auto" | "light" | "dark";
   /**
-   * Mount the WebView as soon as the screen does. Off by default, unlike the web hook: a WebView is
-   * costly on a phone, and nothing may contact Cloudflare before the person acts. The first take()
-   * or retry() starts the check. Turn it on for a screen whose first press must not wait.
+   * Mount the WebView as soon as the screen does. Off by default: a WebView is costly on a phone,
+   * and nothing may contact Cloudflare before the person acts. The first take() or retry() starts
+   * the check. Turn it on for a screen whose first press must not wait. Either way, once a token is
+   * taken or expires, no WebView runs until the next take().
    */
   eager?: boolean;
 }

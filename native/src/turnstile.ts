@@ -36,7 +36,8 @@ const PAGE = { flex: 1, backgroundColor: "transparent" } as const;
  * for a token once, or `undefined` when `siteKey` is unset. Only one take may wait at a time, and a
  * second rejects as `busy`. Changing an option or leaving the screen cancels a waiting take.
  *
- * Nothing loads until the first `take()` or `retry()`, unless you pass `eager: true`.
+ * Nothing loads until the first `take()` or `retry()`, unless you pass `eager: true`. Once a token is
+ * taken or expires, the WebView goes away and nothing runs until the next `take()`.
  *
  * `check.view` shows only when Cloudflare needs the person, so keep room for a 65 point high box
  * under the button. Show `loading` and `interactive` beside it, explain `failed` and `unavailable`

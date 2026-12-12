@@ -227,8 +227,10 @@ Install `react-native-webview` (14 or later) and rebuild the app: it carries nat
 - Nothing loads until the person acts. The first `take()` or `retry()` mounts the WebView, so
   set the button pending when it is pressed and let the sign-in wait. A WebView costs memory and a
   trip to Cloudflare, and a screen that is only opened should not pay either. `eager: true` mounts
-  it with the screen instead, for a form whose first press must not wait. The web hook starts on
-  mount by default; this one does not.
+  it with the screen instead, for a form whose first press must not wait.
+- The WebView goes away once its token is taken or expires unused, and the next `take()` mounts a
+  new one. No check runs in the background, so a WebView or simulator where Cloudflare always asks
+  the person shows the box once per press, never again on its own.
 - Each email send and resend needs its own token. Verifying an emailed code does not.
 - Send a token to your API verifier or to Supabase's `captchaToken`, never to both: the first
   server to check it spends it. Keep OAuth, API keys and every other machine sign-in out of it.

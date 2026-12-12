@@ -267,7 +267,9 @@ return <div ref={check.container} />;
 
 Place that container near the submit button. It shows a challenge only when Cloudflare needs one.
 It uses a compact box below 300 px and follows the system theme unless you pass `theme`.
-`eager: false` waits for the first `take()` or `retry()` before loading anything.
+Nothing loads until the first `take()` or `retry()`. A check runs only because a press asked for
+one, so set the button pending when it is pressed and let the request wait for the token.
+`eager: true` starts one check on mount instead, for a form whose first press must not wait.
 
 - `state` is `off` without a site key, `idle` before starting, then `loading`, `interactive` or
   `ready`. Explain `loading` beside the button and `interactive` beside the box.
@@ -279,8 +281,10 @@ It uses a compact box below 300 px and follows the system theme unless you pass 
   on any failure. `take()` waits at most 60 seconds and rejects with a `TurnstileError`; its
   `reason` is `failed`, `unavailable`, `unsupported`, `busy` or `cancelled`. A second pending acquisition is
   `busy`. A changed form or unmount is `cancelled`, not a result for the new form.
-- Each token is handed out once and expires after five minutes. The next check starts when a token
-  is taken or expires. Never retry a request with an old token; take another one.
+- Each token is handed out once and expires after five minutes. No check runs in the background:
+  once a token is taken, or expires unused, nothing starts until the next `take()`, which runs a
+  new check. One press shows the person at most one challenge. Never retry a request with an old
+  token; take another one.
 
 Send the token to your own endpoint, where `createTurnstileVerifier` from `@gusnips/server` checks
 it, **or** pass it as GoTrue's `options.captchaToken`. Do not verify it twice: verification consumes

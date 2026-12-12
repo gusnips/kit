@@ -130,7 +130,7 @@ describe("the check", () => {
       without.bridge.attach();
       const first = nonceOf(without.view());
       expect(first.length).toBeGreaterThanOrEqual(8);
-      without.say("expired");
+      without.bridge.retry();
       expect(nonceOf(without.view())).not.toBe(first);
       without.say("token", { token: "still works" });
       expect(without.state()).toBe("ready");
@@ -139,7 +139,7 @@ describe("the check", () => {
     }
   });
 
-  it("gives a token to one caller and mounts a fresh WebView for the next", async () => {
+  it("gives a token to one caller and mounts a fresh WebView only for the next take", async () => {
     const check = phone();
     check.bridge.attach();
     const first = check.view();
@@ -147,15 +147,33 @@ describe("the check", () => {
     await expect(check.bridge.take()).rejects.toMatchObject({ reason: "busy" });
     check.tell(first, "token", { token: "once" });
     await expect(waiting).resolves.toBe("once");
-    const second = check.view();
-    expect(second.key).not.toBe(first.key);
-    expect(check.state()).toBe("loading");
+    expect(check.state()).toBe("idle");
+    expect(check.bridge.getSnapshot().view).toBeNull();
     // The old page answering late is a page nobody is waiting on. A positive control follows.
     check.tell(first, "token", { token: "late" });
-    expect(check.state()).toBe("loading");
+    expect(check.state()).toBe("idle");
     const next = check.bridge.take();
+    const second = check.view();
+    expect(second.key).not.toBe(first.key);
     check.tell(second, "token", { token: "current" });
     await expect(next).resolves.toBe("current");
+  });
+
+  it("shows one press at most one challenge, and runs no WebView after the token is taken", async () => {
+    const check = phone({ eager: undefined });
+    check.bridge.attach();
+    const waiting = check.bridge.take();
+    check.say("interactive");
+    expect(check.view().shown).toBe(true);
+    check.say("afterInteractive");
+    check.say("token", { token: "solved" });
+    await expect(waiting).resolves.toBe("solved");
+    expect(check.state()).toBe("idle");
+    expect(check.bridge.getSnapshot().view).toBeNull();
+    // Ten idle minutes: nothing in the background, so no box can come back on its own.
+    vi.advanceTimersByTime(600_000);
+    expect(check.state()).toBe("idle");
+    expect(check.bridge.getSnapshot().view).toBeNull();
   });
 
   it("holds a ready token for exactly one take, even for two calls in one tick", async () => {
@@ -205,14 +223,18 @@ describe("the check", () => {
     await expect(check.bridge.take()).rejects.toMatchObject({ reason: "unsupported" });
   });
 
-  it("starts a new round when Cloudflare says the token expired", () => {
+  it("drops a token that expires unused and mounts nothing until the next take", async () => {
     const check = phone();
     check.bridge.attach();
     const before = check.view();
     check.say("token", { token: "old" });
     check.say("expired");
-    expect(check.state()).toBe("loading");
+    expect(check.state()).toBe("idle");
+    expect(check.bridge.getSnapshot().view).toBeNull();
+    const next = check.bridge.take();
     expect(check.view().key).not.toBe(before.key);
+    check.say("token", { token: "fresh" });
+    await expect(next).resolves.toBe("fresh");
   });
 
   it("gives up on a page that never answers, but not on one that did", () => {

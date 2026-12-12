@@ -6,6 +6,11 @@
  * twice or a sign-in that waits forever.
  *
  * It reads no browser global and touches no DOM, so a React Native bundle can import it.
+ *
+ * A round runs only because someone asked for one: a take(), a retry(), or an eager attach. When
+ * its token is handed out or expires unused, the round ends and nothing starts until the next ask.
+ * Cloudflare may show a challenge in any round, so a round nobody asked for is a challenge nobody
+ * asked for.
  */
 export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
 
@@ -47,7 +52,10 @@ export class TurnstileError extends Error {
 export interface TurnstileRound {
   /** The widget produced a token. An empty one counts as a failure. */
   token: (value: string) => void;
-  /** The widget says its token is no longer good. The machine starts a fresh round. */
+  /**
+   * The widget says its token is no longer good. The machine drops it and ends the round, and the
+   * next take() starts a fresh one. A take() that is already waiting gets a fresh round at once.
+   */
   expired: () => void;
   /** The widget ran and could not finish. */
   failed: () => void;
@@ -70,7 +78,10 @@ export type TurnstileDriver = (round: TurnstileRound) => () => void;
 export interface TurnstileMachineOptions {
   /** False when the site key is unset: the check is off and take() answers undefined. */
   enabled: boolean;
-  /** Start rounds on attach. False waits for take() or retry(). */
+  /**
+   * Start one round on attach, before any press. False waits for take() or retry(). Either way a
+   * token that is handed out or expires is not replaced until someone asks again.
+   */
   eager: boolean;
   driver: TurnstileDriver;
 }
@@ -115,6 +126,12 @@ export function createTurnstileMachine({
     stopRound();
     if (reason !== "cancelled") setState(reason);
   };
+  /** End the round and wait for the next take() or retry(). Never starts a round on its own. */
+  const rest = () => {
+    token = null;
+    stopRound();
+    setState(resting);
+  };
 
   function start() {
     if (!enabled || !attached) return;
@@ -141,13 +158,16 @@ export function createTurnstileMachine({
           // The token goes to one waiter, never into state where a second take can see it.
           pending = null;
           waiting.resolve(value);
-          start();
+          rest();
         } else {
           token = { value, expiresAt: Date.now() + TOKEN_LIFETIME_MS };
           setState("ready");
         }
       },
-      expired: whileLive(start),
+      expired: whileLive(() => {
+        if (pending) start();
+        else rest();
+      }),
       failed: whileLive(() => fail("failed")),
       unavailable: whileLive(() => fail("unavailable")),
       unsupported: whileLive(() => fail("unsupported")),
@@ -169,7 +189,7 @@ export function createTurnstileMachine({
     // Consume before yielding, not after a React state update or an awaited promise.
     token = null;
     if (available && available.expiresAt > Date.now()) {
-      start();
+      rest();
       return Promise.resolve(available.value);
     }
     const promise = new Promise<string>((resolve, reject) => {

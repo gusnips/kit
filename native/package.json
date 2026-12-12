@@ -1,6 +1,6 @@
 {
   "name": "@gusnips/native",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "What a bare React Native app needs beside @gusnips/react: streams over XHR, React Query on app focus and network, theme and language that remember the choice, the Supabase session storage, a Turnstile check that runs in a WebView, the Metro config for a bun monorepo, and the Tailwind to react-native-css build.",
   "type": "module",
   "license": "MIT",
@@ -95,7 +95,7 @@
   },
   "peerDependencies": {
     "@gusnips/http": ">=0.2.0 <1",
-    "@gusnips/react": ">=0.11.1 <1",
+    "@gusnips/react": ">=0.11.4 <1",
     "@providerkit/native": "^0.1.0",
     "@providerkit/react": "^0.2.0",
     "@react-native-async-storage/async-storage": ">=3",
@@ -151,7 +151,7 @@
   },
   "devDependencies": {
     "@gusnips/http": ">=0.2.0 <1",
-    "@gusnips/react": ">=0.11.1 <1",
+    "@gusnips/react": ">=0.11.4 <1",
     "@providerkit/native": "^0.1.0",
     "@providerkit/react": "^0.2.0",
     "@react-native-async-storage/async-storage": "^3.1.1",

@@ -694,6 +694,23 @@ There is no shared `Button`, so the two lines above live in your button once. Th
 place to change the look later: swap the ring for an icon or a label there, or edit the CSS for a
 different ring everywhere.
 
+## A button that stops waiting when the person comes back
+
+```tsx
+import { usePageRestored } from "@gusnips/react";
+
+usePageRestored(() => setPending(false));
+```
+
+A "Continue with Google" button stays busy after the press, because the browser is leaving for
+Google's page. If the person presses Back there, the browser can show your page again exactly as
+they left it, with the button still spinning and nothing left to stop it. `usePageRestored(fn)`
+runs `fn` at that moment, so you can turn the busy state off. It does the same for a checkout or
+any other page you send people to.
+
+It does not run on a normal load. An inline function is fine: the latest one runs, and the hook
+does not listen again on every render. It is safe in a page you prerender.
+
 ## Slash commands in a text field
 
 A slash command is text like `/help` that picks an action instead of sending a message.
@@ -1037,7 +1054,8 @@ The main entry works in React Native. It imports `react` and nothing else you wo
 find (no `react-dom`, no router, no store), so the fetch client, the retry rule and the SSE
 parser all come along, and the four things that need a browser stay behind the subpaths above.
 `useCopy` imports fine there but has no `navigator.clipboard` to write to, so every copy answers
-`"failed"`: use the platform's clipboard on a phone.
+`"failed"`: use the platform's clipboard on a phone. `usePageRestored` is for web pages only,
+because a phone app has no `pageshow` event to listen for.
 
 ## The Base UI wrappers
 
